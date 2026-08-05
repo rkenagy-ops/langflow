@@ -1140,5 +1140,11 @@ class KBIngestionHelper:
             },
         }
 
-        embedding_model = EmbeddingModelComponent(model=[selected_option], _user_id=current_user.id)
+        # Force None so input defaults (localhost Ollama / blank api_base) do not override globals.
+        embedding_model = EmbeddingModelComponent(
+            model=[selected_option],
+            ollama_base_url=None,
+            api_base=None,
+            _user_id=current_user.id,
+        )
         return embedding_model.build_embeddings()

@@ -1,6 +1,6 @@
 import json
 from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any
 
 import orjson
@@ -15,6 +15,7 @@ from lfx.io import BoolInput, DropdownInput, SecretStrInput, StrInput
 from lfx.schema import Data, DataFrame, Message
 from lfx.services.deps import get_settings_service, get_storage_service, session_scope
 from lfx.template.field.base import Output
+from lfx.utils.file_path_security import component_file_access_scopes, enforce_local_file_access
 from lfx.utils.validate_cloud import is_astra_cloud_environment
 
 
@@ -38,14 +39,7 @@ def _is_default_storage(storage_name: str) -> bool:
 
 class SaveToFileComponent(Component):
     display_name = "Write File"
-    description = (
-        "Save data to a file. "
-        "Arguments: 'input' — the content to save (pass a DataFrame directly, or a JSON string "
-        "for tabular data, or plain text for messages); "
-        "'file_name' — the name to save as, without extension (e.g. 'report'); "
-        "'file_format' — output format: 'csv', 'json', 'txt', 'html', 'excel', 'markdown' (optional). "
-        "Returns a confirmation with the file path or URL."
-    )
+    description = "Save content to a file in the specified format and return its path."
     documentation: str = "https://docs.langflow.org/write-file"
     icon = "file-text"
     name = "SaveToFile"
@@ -207,7 +201,25 @@ class SaveToFileComponent(Component):
         ),
     ]
 
-    outputs = [Output(display_name="File Path", name="message", method="save_to_file")]
+    outputs = [
+        Output(
+            display_name="File Path",
+            name="message",
+            method="save_to_file",
+            # Tool-facing documentation: ``build_description`` prefers output
+            # ``info`` over the component description when this component is
+            # exposed as an agent tool, so the argument reference lives here
+            # instead of bloating the UI card description.
+            info=(
+                "Save data to a file. "
+                "Arguments: 'input' — the content to save (pass a DataFrame directly, or a JSON string "
+                "for tabular data, or plain text for messages); "
+                "'file_name' — the name to save as, without extension (e.g. 'report'); "
+                "'file_format' — output format: 'csv', 'json', 'txt', 'html', 'excel', 'markdown' (optional). "
+                "Returns a confirmation with the file path or URL."
+            ),
+        )
+    ]
 
     def update_build_config(self, build_config, field_value, field_name=None):
         """Update build configuration to show/hide fields based on storage location selection."""
@@ -383,6 +395,31 @@ class SaveToFileComponent(Component):
             return Path(f"{path}.xlsx").expanduser() if file_extension not in ["xlsx", "xls"] else path
         return Path(f"{path}.{fmt}").expanduser() if file_extension != fmt else path
 
+    def _get_safe_local_file_name(self) -> str:
+        """Return a local file basename, rejecting paths before any file access."""
+        file_name = str(self.file_name).strip()
+        if not file_name:
+            msg = "File name must be provided."
+            raise ValueError(msg)
+
+        local_path = PurePath(file_name)
+        windows_path = PureWindowsPath(file_name)
+        path_parts = (*local_path.parts, *windows_path.parts)
+
+        if (
+            "\x00" in file_name
+            or local_path.is_absolute()
+            or windows_path.is_absolute()
+            or windows_path.drive
+            or len(local_path.parts) != 1
+            or len(windows_path.parts) != 1
+            or any(part in {"", ".", ".."} for part in path_parts)
+        ):
+            msg = "Local file name must be a file name only, without paths or parent directory references."
+            raise ValueError(msg)
+
+        return file_name
+
     def _is_plain_text_format(self, fmt: str) -> bool:
         """Check if a file format is plain text (supports appending)."""
         plain_text_formats = ["txt", "json", "markdown", "md", "csv", "xml", "html", "yaml", "log", "tsv", "jsonl"]
@@ -520,14 +557,13 @@ class SaveToFileComponent(Component):
     async def _save_message(self, message: Message, path: Path, fmt: str) -> str:
         """Save a Message to the specified file format, handling async iterators."""
         content = ""
-        if message.text is None:
-            content = ""
-        elif isinstance(message.text, AsyncIterator):
-            async for item in message.text:
+        stream = message.text_stream if hasattr(message, "text_stream") else None
+        if stream is not None and isinstance(stream, AsyncIterator):
+            async for item in stream:
                 content += str(item) + " "
             content = content.strip()
-        elif isinstance(message.text, Iterator):
-            content = " ".join(str(item) for item in message.text)
+        elif stream is not None and isinstance(stream, Iterator):
+            content = " ".join(str(item) for item in stream)
         else:
             content = str(message.text)
 
@@ -613,11 +649,19 @@ class SaveToFileComponent(Component):
             msg = f"Invalid file format '{file_format}' for {self._get_input_type()}. Allowed: {allowed_formats}"
             raise ValueError(msg)
 
-        # Prepare file path
-        file_path = Path(self.file_name).expanduser()
+        # Prepare file path. file_name is tenant-controlled and this writes to local disk.
+        settings = get_settings_service().settings
+        scope_ids = component_file_access_scopes(self)
+        file_path = Path(self._get_safe_local_file_name()).expanduser()
+        if settings.restrict_local_file_access and not file_path.is_absolute():
+            # New files belong to the authenticated user's storage namespace. If no
+            # user/flow scope exists, ``enforce_local_file_access`` below fails closed.
+            scope_root = Path(scope_ids[0]) if scope_ids else Path()
+            file_path = Path(settings.config_dir) / scope_root / file_path
+        file_path = self._adjust_file_path_with_format(file_path, file_format)
+        file_path = enforce_local_file_access(file_path, scope_ids=scope_ids)
         if not file_path.parent.exists():
             file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path = self._adjust_file_path_with_format(file_path, file_format)
 
         # Save the input to file based on type
         if self._get_input_type() == "DataFrame":

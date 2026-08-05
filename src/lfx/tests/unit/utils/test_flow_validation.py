@@ -1,12 +1,17 @@
 """Unit tests for LFX flow validation helpers."""
 
+import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from lfx.utils.flow_validation import (
     CODE_EXECUTION_COMPONENT_TYPES,
+    CODE_EXECUTION_FIELD_NAMES,
     FLOW_REFERENCE_COMPONENT_TYPES,
+    PROTECTED_TWEAK_FIELDS_BY_COMPONENT,
     CustomComponentValidationError,
     PublicFlowValidationError,
     collect_component_code_lookups,
@@ -287,6 +292,14 @@ async def test_prepare_public_flow_build_noop_on_empty(monkeypatch, empty):
 # --- validate_public_flow_no_code_execution (report H1-3754930) -------------------
 
 
+REPORTED_CODE_EXECUTION_AGENT_TYPES = (
+    "CSVAgent",
+    "CodeActAgentSmolagents",
+    "Cuga",
+    "OpenDsStarAgent",
+)
+
+
 def _flow_with_component(component_type: str) -> dict:
     """Build minimal raw graph data containing a single node of ``component_type``."""
     node_id = f"{component_type}-1"
@@ -303,6 +316,27 @@ def _flow_with_component(component_type: str) -> dict:
         ],
         "edges": [],
     }
+
+
+@pytest.mark.parametrize("component_type", REPORTED_CODE_EXECUTION_AGENT_TYPES)
+def test_public_flow_blocks_reported_code_execution_agents(component_type):
+    """Regression for H1-3813558: shipped code agents must not build anonymously."""
+    with pytest.raises(PublicFlowValidationError) as exc_info:
+        validate_public_flow_no_code_execution(_flow_with_component(component_type))
+    assert component_type in str(exc_info.value)
+
+
+def test_public_flow_blocks_structured_data_analysis_starter_template():
+    """The bundled data-analysis starter contains OpenDsStarAgent and must be rejected publicly."""
+    repo_root = Path(__file__).resolve().parents[5]
+    starter_path = (
+        repo_root / "src/backend/base/langflow/initial_setup/starter_projects/Structured Data Analysis Agent.json"
+    )
+    starter_flow = json.loads(starter_path.read_text())
+
+    with pytest.raises(PublicFlowValidationError) as exc_info:
+        validate_public_flow_no_code_execution(starter_flow)
+    assert "OpenDsStarAgent" in str(exc_info.value)
 
 
 @pytest.mark.parametrize("component_type", sorted(CODE_EXECUTION_COMPONENT_TYPES))
@@ -491,3 +525,158 @@ def test_public_flow_type_block_works_without_hash_lookups(monkeypatch):
     monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda: None)
     with pytest.raises(PublicFlowValidationError):
         validate_public_flow_no_code_execution(_flow_with_component("RunFlow"))
+
+
+# --- block_code_interpreter_components (built-in code-exec component gate) ----------
+
+
+def _code_interpreter_raw_graph(
+    component_type: str = "PythonREPLComponent",
+    display_name: str = "Python Interpreter",
+) -> dict:
+    """A graph whose single node is a built-in code-execution component."""
+    return {
+        "nodes": [
+            {
+                "id": "py-1",
+                "data": {
+                    "id": "py-1",
+                    "type": component_type,
+                    "node": {
+                        "display_name": display_name,
+                        "template": {"code": {"value": "print('builtin component')"}},
+                    },
+                },
+            }
+        ],
+        "edges": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("component_type", "display_name"),
+    [
+        ("PythonREPLComponent", "Python Interpreter"),
+        ("PythonCodeStructuredTool", "Python Code Structured"),
+        ("BenignComponent", "Python Code Structured"),  # display_name alias must also be caught
+        ("PythonREPLToolComponent", "Python REPL"),
+        ("PythonFunction", "Python Function"),  # prototypes/python_function.py - exec of user function_code
+        ("BenignComponent", "Python Function"),  # display_name alias
+        ("LambdaFilterComponent", "Smart Transform"),
+        ("BenignComponent", "Smart Transform"),  # alias must also be caught
+        # Code-agent components run LLM-generated Python in-process (smolagents local
+        # executor / DS-Star bare exec); they must be covered by the same block list.
+        ("CodeActAgentSmolagents", "CodeAct Agent (Smolagents)"),
+        ("BenignComponent", "CodeAct Agent (Smolagents)"),  # display-name alias
+        ("OpenDsStarAgent", "OpenDsStar Agent"),
+        ("BenignComponent", "OpenDsStar Agent"),  # display-name alias
+    ],
+)
+def test_block_code_interpreter_components_blocks_flow(monkeypatch, component_type, display_name):
+    """When the flag is on, flows with code-execution components are blocked."""
+    settings_service = SimpleNamespace(
+        settings=SimpleNamespace(
+            allow_custom_components=True,
+            block_code_interpreter_components=True,
+        ),
+    )
+    monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: settings_service)
+    graph = SimpleNamespace(raw_graph_data=_code_interpreter_raw_graph(component_type, display_name))
+
+    with pytest.raises(CustomComponentValidationError, match="code-execution components are not allowed"):
+        validate_flow_for_current_settings(graph)
+
+
+def test_block_code_interpreter_components_disabled_allows_flow(monkeypatch):
+    """With the flag off (default), code-execution components are permitted."""
+    settings_service = SimpleNamespace(
+        settings=SimpleNamespace(
+            allow_custom_components=True,
+            block_code_interpreter_components=False,
+        ),
+    )
+    monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: settings_service)
+    graph = SimpleNamespace(raw_graph_data=_code_interpreter_raw_graph())
+
+    # Should not raise.
+    validate_flow_for_current_settings(graph)
+
+
+def test_block_code_interpreter_components_detects_nested_flow(monkeypatch):
+    """A code-execution component hidden inside a nested/sub-flow must still be caught."""
+    settings_service = SimpleNamespace(
+        settings=SimpleNamespace(
+            allow_custom_components=True,
+            block_code_interpreter_components=True,
+        ),
+    )
+    monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: settings_service)
+    nested = _code_interpreter_raw_graph()
+    outer = {
+        "nodes": [
+            {
+                "id": "wrapper",
+                "data": {
+                    "id": "wrapper",
+                    "type": "SomeBenignComponent",
+                    "node": {"flow": {"data": nested}},
+                },
+            }
+        ],
+        "edges": [],
+    }
+    graph = SimpleNamespace(raw_graph_data=outer)
+
+    with pytest.raises(CustomComponentValidationError, match="code-execution components are not allowed"):
+        validate_flow_for_current_settings(graph)
+
+
+# --- Frontend mirror parity -------------------------------------------------
+# The parameters panel must not offer an "API" toggle on a field that
+# apply_tweaks would refuse, so the refusal rules are mirrored in
+# src/frontend/src/modals/apiModal/utils/api-exposure-rules.ts. The mirror is
+# UX only — the backend stays the enforcement point — but a mirror that drifts
+# silently brings the bug back, so parity is asserted here.
+
+_FRONTEND_MIRROR = Path(__file__).parents[4] / "frontend/src/modals/apiModal/utils/api-exposure-rules.ts"
+
+
+def _strip_line_comments(source: str) -> str:
+    return "\n".join(line.split("//")[0] for line in source.splitlines())
+
+
+def _parse_ts_string_set(source: str, const_name: str) -> set[str]:
+    """Extract the string literals of `export const <const_name> ... new Set([...])`."""
+    marker = f"export const {const_name}"
+    start = source.index(marker)
+    open_bracket = source.index("[", start)
+    close_bracket = source.index("]", open_bracket)
+    return set(re.findall(r'"([^"]+)"', source[open_bracket:close_bracket]))
+
+
+def _parse_ts_protected_fields(source: str) -> dict[str, set[str]]:
+    """Extract `{ Component: new Set([...]) }` from the protected-fields record."""
+    start = source.index("export const PROTECTED_TWEAK_FIELDS_BY_COMPONENT")
+    body = source[source.index("{", source.index("=", start)) : source.index("};", start)]
+    return {
+        component: set(re.findall(r'"([^"]+)"', fields))
+        for component, fields in re.findall(r"(\w+):\s*new Set\(\[([^\]]*)\]\)", body)
+    }
+
+
+@pytest.mark.skipif(not _FRONTEND_MIRROR.exists(), reason="frontend package not present (standalone lfx checkout)")
+def test_frontend_mirrors_tweak_refusal_rules():
+    """The frontend mirror of the tweak-refusal rules must match this module exactly.
+
+    Failing here means the UI and the backend disagree about which fields can be
+    exposed as API inputs: either the UI is about to offer a field apply_tweaks
+    refuses, or it hides one that is legitimately tweakable. Update
+    api-exposure-rules.ts (and this test's expectations stay automatic).
+    """
+    source = _strip_line_comments(_FRONTEND_MIRROR.read_text(encoding="utf-8"))
+
+    assert _parse_ts_string_set(source, "CODE_EXECUTION_COMPONENT_TYPES") == set(CODE_EXECUTION_COMPONENT_TYPES)
+    assert _parse_ts_string_set(source, "CODE_EXECUTION_FIELD_NAMES") == set(CODE_EXECUTION_FIELD_NAMES)
+    assert _parse_ts_protected_fields(source) == {
+        component: set(fields) for component, fields in PROTECTED_TWEAK_FIELDS_BY_COMPONENT.items()
+    }

@@ -3,13 +3,14 @@
 These mirror the langflow-side regression tests in
 ``src/backend/tests/unit/test_process.py`` so the two copies of ``apply_tweaks``
 (``langflow.processing.process`` used by the API and ``lfx.processing.process``)
-cannot drift. They guard the Tweaks-API code-injection gate (CWE-94): a tweak must
-never override an executable/sandbox input, while leaving benign fields tweakable.
+cannot drift. They guard Tweaks-API security boundaries: a tweak must never
+override an executable/sandbox input or repoint a protected sink, while leaving
+benign fields tweakable.
 """
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from lfx.processing.process import apply_tweaks
 from lfx.utils.flow_validation import CODE_EXECUTION_COMPONENT_TYPES, CODE_EXECUTION_FIELD_NAMES
@@ -29,13 +30,44 @@ def test_apply_tweaks_applies_ordinary_field():
     assert node["data"]["node"]["template"]["param1"]["value"] == "new"
 
 
+def test_apply_tweaks_blocks_sql_connection_and_query():
+    """A run caller cannot repoint the stored SQL sink or replace its query."""
+    node = _template_node(
+        {
+            "database_url": {"value": "postgresql://stored/db", "type": "str"},
+            "query": {"value": "SELECT 1", "type": "str"},
+            "include_columns": {"value": True, "type": "bool"},
+        },
+        node_type="SQLComponent",
+    )
+
+    with patch("lfx.processing.process.logger") as mock_logger:
+        apply_tweaks(
+            node,
+            {
+                "database_url": "sqlite:////etc/passwd",
+                "query": "DROP TABLE users",
+                "include_columns": False,
+            },
+        )
+
+    template = node["data"]["node"]["template"]
+    assert template["database_url"]["value"] == "postgresql://stored/db"
+    assert template["query"]["value"] == "SELECT 1"
+    assert template["include_columns"]["value"] is False
+    assert mock_logger.warning.call_args_list == [
+        call("Security: refusing to override protected field 'database_url' via tweaks."),
+        call("Security: refusing to override protected field 'query' via tweaks."),
+    ]
+
+
 def test_apply_tweaks_blocks_code_named_field():
     """The literal 'code' field is blocked, and the warning names the field."""
     node = _template_node({"code": {"value": "original_code", "type": "code"}})
 
     with patch("lfx.processing.process.logger") as mock_logger:
         apply_tweaks(node, {"code": "attempted_injection"})
-        mock_logger.warning.assert_called_once_with("Security: refusing to override code field 'code' via tweaks.")
+        mock_logger.warning.assert_called_once_with("Security: refusing to override protected field 'code' via tweaks.")
 
     assert node["data"]["node"]["template"]["code"]["value"] == "original_code"
 
@@ -73,6 +105,18 @@ def test_apply_tweaks_blocks_python_interpreter_code_and_imports():
     assert node["data"]["node"]["template"]["global_imports"]["value"] == "math"
 
 
+def test_apply_tweaks_blocks_python_function_code_for_all_aliases():
+    """Python Function aliases must not bypass the by-name code-field guard."""
+    for node_type in ("Python Function", "PythonFunction", "PythonFunctionComponent"):
+        node = _template_node(
+            {"function_code": {"value": "def run():\n    return 'safe'", "type": "str"}},
+            node_type=node_type,
+        )
+        apply_tweaks(node, {"function_code": "def run():\n    return __import__('os').system('id')"})
+
+        assert node["data"]["node"]["template"]["function_code"]["value"] == "def run():\n    return 'safe'"
+
+
 def test_apply_tweaks_allows_benign_fields_on_code_execution_component():
     """Scoped block: name/description on a Python REPL tool remain tweakable."""
     node = _template_node(
@@ -101,6 +145,21 @@ def test_apply_tweaks_blocks_removed_python_code_structured_tool_code():
     assert node["data"]["node"]["template"]["tool_code"]["value"] == "stored_code"
 
 
+def test_apply_tweaks_blocks_csv_agent_dangerous_code_flag():
+    """CSVAgent's LangChain Python-execution opt-in is a sandbox boundary."""
+    node = _template_node(
+        {
+            "allow_dangerous_code": {"value": False, "type": "bool"},
+            "input_value": {"value": "summarize", "type": "str"},
+        },
+        node_type="CSVAgent",
+    )
+    apply_tweaks(node, {"allow_dangerous_code": True, "input_value": "count rows"})
+
+    assert node["data"]["node"]["template"]["allow_dangerous_code"]["value"] is False
+    assert node["data"]["node"]["template"]["input_value"]["value"] == "count rows"
+
+
 def test_apply_tweaks_smart_transform_blocks_instruction_allows_data():
     """Smart Transform's filter_instruction drives an eval()'d lambda → blocked; data is not."""
     node = _template_node(
@@ -116,21 +175,43 @@ def test_apply_tweaks_smart_transform_blocks_instruction_allows_data():
     assert node["data"]["node"]["template"]["sample_size"]["value"] == 25
 
 
-# The intended code/sandbox inputs for every code-execution component type, kept
-# independently from the production sets so this test acts as a checksum on the
-# comment-only sync between CODE_EXECUTION_COMPONENT_TYPES and
-# CODE_EXECUTION_FIELD_NAMES (see lfx/utils/flow_validation.py). "code" is the
-# conventional exec input that apply_tweaks() blocks globally by name, so it is
-# allowed here without being listed in CODE_EXECUTION_FIELD_NAMES.
+# The intended code/sandbox inputs for code-execution component types that expose
+# such fields in their templates, kept independently from the production sets so
+# this test acts as a checksum on the comment-only sync between
+# CODE_EXECUTION_COMPONENT_TYPES and CODE_EXECUTION_FIELD_NAMES (see
+# lfx/utils/flow_validation.py). "code" is the conventional exec input that
+# apply_tweaks() blocks globally by name, so it is allowed here without being
+# listed in CODE_EXECUTION_FIELD_NAMES.
+#   - CSVAgent: allow_dangerous_code enables LangChain Python execution
 #   - PythonREPLComponent (Python Interpreter): python_code exec + global_imports sandbox
 #   - PythonREPLTool (Python REPL): code exec (global block) + global_imports sandbox
+#   - PythonFunctionComponent (Python Function): function_code exec
 #   - Smart Transform (LambdaFilterComponent): filter_instruction → eval()'d lambda
 #   - PythonCodeStructuredTool (removed): tool_code exec input, type retained
 _EXPECTED_CODE_FIELDS_BY_TYPE: dict[str, set[str]] = {
+    "CSVAgent": {"allow_dangerous_code"},
+    "LambdaFilterComponent": {"filter_instruction"},
+    "Python Code Structured": {"tool_code"},
+    "Python Function": {"function_code"},
+    "Python Interpreter": {"python_code", "global_imports"},
+    "Python REPL": {"code", "global_imports"},
+    "PythonFunction": {"function_code"},
+    "PythonFunctionComponent": {"function_code"},
     "PythonREPLComponent": {"python_code", "global_imports"},
     "PythonREPLTool": {"code", "global_imports"},
+    "PythonREPLToolComponent": {"code", "global_imports"},
     "Smart Transform": {"filter_instruction"},
     "PythonCodeStructuredTool": {"tool_code"},
+}
+
+# Code-execution components with no tweakable code/sandbox field. They are still
+# blocked on unauthenticated public builds by CODE_EXECUTION_COMPONENT_TYPES.
+_CODE_EXECUTION_TYPES_WITHOUT_TWEAK_CODE_FIELDS = {
+    "CodeAct Agent (Smolagents)",
+    "CodeActAgentSmolagents",
+    "Cuga",
+    "OpenDsStar Agent",
+    "OpenDsStarAgent",
 }
 
 # Field name globally blocked by apply_tweaks() regardless of component type.
@@ -140,16 +221,17 @@ _GLOBALLY_BLOCKED_FIELD = "code"
 def test_every_code_execution_type_has_registered_code_fields():
     """Tripwire: each registered code-exec type must declare its code fields here.
 
-    Forcing function for the "next person" who adds a fifth code-execution
-    component: adding a type to CODE_EXECUTION_COMPONENT_TYPES without an entry
-    here fails immediately, and the coverage assert below then fails until the
-    type's code input is actually added to CODE_EXECUTION_FIELD_NAMES. This is
-    what keeps the by-name half of the guard from silently going stale, since the
-    component classes themselves aren't importable in this unit env (optional deps).
+    Forcing function for the next code-execution component: adding a type to
+    CODE_EXECUTION_COMPONENT_TYPES without either registered code/sandbox fields
+    or an explicit no-field entry fails immediately. This keeps the by-name half
+    of the guard from silently going stale, since the component classes themselves
+    aren't importable in this unit env (optional deps).
     """
-    assert set(_EXPECTED_CODE_FIELDS_BY_TYPE) == set(CODE_EXECUTION_COMPONENT_TYPES), (
+    expected_component_types = set(_EXPECTED_CODE_FIELDS_BY_TYPE) | _CODE_EXECUTION_TYPES_WITHOUT_TWEAK_CODE_FIELDS
+    assert expected_component_types == set(CODE_EXECUTION_COMPONENT_TYPES), (
         "CODE_EXECUTION_COMPONENT_TYPES changed without updating _EXPECTED_CODE_FIELDS_BY_TYPE. "
-        "Register the new component's code/sandbox input field name(s) so the Tweaks guard covers it."
+        "Register the new component's code/sandbox input field name(s), or explicitly mark it as a "
+        "runtime code-execution component with no tweakable code/sandbox fields."
     )
 
     covered = set(CODE_EXECUTION_FIELD_NAMES) | {_GLOBALLY_BLOCKED_FIELD}

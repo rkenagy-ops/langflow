@@ -14,6 +14,49 @@ INITIALIZING_COMPONENT_TEMPLATES_MESSAGE = (
 )
 SETTINGS_SERVICE_REQUIRED_MESSAGE = "Settings service must be initialized before validating flows."
 
+# Built-in components that execute user- or model-supplied Python from input fields or during
+# runtime, rather than from the validated class ``code`` field. Their class-code hash is valid,
+# so they pass the allow_custom_components policy, yet they are effectively code-authoring
+# surfaces. Identifiers include class names plus their ``name``/``display_name`` aliases so the
+# check matches whatever value the node carries in ``data.type``.
+#
+# This set is used by:
+# - the opt-in ``block_code_interpreter_components`` authenticated-flow gate, and
+# - the unauthenticated public-flow gate for ``/api/v1/build_public_tmp/{flow_id}/flow``, and
+# - the shared component/tool runtime gate.
+#
+# Keeping these enforcement points on the same set prevents code-execution aliases from
+# drifting between the multi-tenant hardening and public-build hardening paths.
+CODE_EXECUTION_COMPONENT_TYPES: frozenset[str] = frozenset(
+    {
+        "CSVAgent",  # LangChain CSV agent can execute Python when allow_dangerous_code is enabled
+        "CodeAct Agent (Smolagents)",
+        "CodeActAgentSmolagents",  # smolagents CodeAgent executes model-generated code
+        "Cuga",  # CUGA agent executes model-generated Python via its built-in executor
+        "LambdaFilterComponent",
+        "OpenDsStar Agent",
+        "OpenDsStarAgent",  # OpenDsStar data-science agent executes model-generated Python
+        "Python Code Structured",
+        "PythonCodeStructuredTool",
+        "Python Function",
+        "PythonFunction",
+        "PythonFunctionComponent",
+        "Python Interpreter",
+        "PythonREPLComponent",
+        "Python REPL",
+        "PythonREPLToolComponent",
+        "PythonREPLTool",
+        "Smart Transform",
+    }
+)
+
+
+def is_code_execution_component(*identifiers: object) -> bool:
+    """Return whether any component identifier is registered as code-executing."""
+    return any(
+        isinstance(identifier, str) and identifier in CODE_EXECUTION_COMPONENT_TYPES for identifier in identifiers
+    )
+
 
 class CustomComponentValidationError(ValueError):
     """Raised when a flow fails custom-component policy validation.
@@ -32,46 +75,58 @@ class PublicFlowValidationError(CustomComponentValidationError):
     """
 
 
-# Component node ``type`` values that execute user- or model-supplied code when
-# a flow is built or run. Public flows are buildable without authentication via
-# ``/api/v1/build_public_tmp/{flow_id}/flow``; allowing these components on that
-# path turns any public flow into an unauthenticated server-side code-execution
-# primitive (report H1-3754930). The restriction is enforced ONLY on the
-# unauthenticated public path — authenticated builds are unaffected.
-CODE_EXECUTION_COMPONENT_TYPES: frozenset[str] = frozenset(
-    {
-        "PythonCodeStructuredTool",  # legacy raw exec() (component removed; type retained to block stored code)
-        "PythonREPLComponent",  # "Python Interpreter"
-        "PythonREPLTool",  # legacy "Python REPL" tool
-        "Smart Transform",  # LambdaFilterComponent — eval()s a generated lambda
-    }
-)
-
 # Template field (input) names on CODE_EXECUTION_COMPONENT_TYPES nodes that carry
-# executable code or define the code sandbox boundary. These are plain-text inputs
+# executable code or define the code sandbox boundary. Most are plain-text inputs
 # (StrInput / MultilineInput → template type "str"), so the field-type=="code" guard
-# in apply_tweaks() does NOT catch them; the Tweaks API must additionally refuse to
-# override them by name on a code-execution node. Kept beside
-# CODE_EXECUTION_COMPONENT_TYPES so the two consumers stay in sync — adding a new
-# code-execution component means registering both its type above and its code input
-# here. This sync is enforced by test_every_code_execution_type_has_registered_code_fields
-# in test_process.py, which fails if a new type is added without its code field. The
-# conventional "code" field name is blocked globally in apply_tweaks() and so is
-# intentionally omitted here.
+# in apply_tweaks() does NOT catch them; function_code is also included by name as
+# defense in depth for legacy or malformed templates. The Tweaks API must refuse to
+# override these fields by name on a code-execution node. Kept beside
+# CODE_EXECUTION_COMPONENT_TYPES so the two consumers stay in sync when a component
+# has tweakable code/sandbox inputs. Components that execute runtime/model-generated
+# code without such a template field still belong in CODE_EXECUTION_COMPONENT_TYPES,
+# but do not need entries here. This sync is enforced by
+# test_every_code_execution_type_has_registered_code_fields in test_process.py.
+# The conventional "code" field name is blocked globally in apply_tweaks() and so
+# is intentionally omitted here.
 #   - python_code:        Python Interpreter (PythonREPLComponent) exec input
+#   - function_code:      Python Function (PythonFunctionComponent) exec input
 #   - tool_code:          removed PythonCodeStructuredTool exec input (type retained)
 #   - filter_instruction: Smart Transform instruction → LLM-generated, eval()'d lambda
 #   - global_imports:     import allow-list that populates the exec() namespace; the
 #                         documented sandbox boundary (powerful modules must be opted
 #                         into here), so it must not be widened via tweaks
+#   - allow_dangerous_code: CSVAgent switch that enables LangChain Python execution
 CODE_EXECUTION_FIELD_NAMES: frozenset[str] = frozenset(
     {
+        "allow_dangerous_code",
+        "function_code",
         "python_code",
         "tool_code",
         "filter_instruction",
         "global_imports",
     }
 )
+
+# Component inputs that cross a privileged sink boundary and therefore must retain
+# the value stored by the flow author. SQLComponent uses these fields to select a
+# database and execute SQL with the server's filesystem access and database
+# credentials; allowing the Tweaks API to replace them would let a run caller
+# repoint that authority without editing the flow. Other SQLComponent options
+# remain tweakable.
+PROTECTED_TWEAK_FIELDS_BY_COMPONENT: Mapping[str, frozenset[str]] = {
+    "SQLComponent": frozenset({"database_url", "query"}),
+}
+
+
+def is_protected_tweak_field(component_type: str | None, field_name: str, field_type: str = "") -> bool:
+    """Return whether a runtime tweak must preserve the flow author's value."""
+    return (
+        field_type == "code"
+        or field_name == "code"
+        or (component_type in CODE_EXECUTION_COMPONENT_TYPES and field_name in CODE_EXECUTION_FIELD_NAMES)
+        or field_name in PROTECTED_TWEAK_FIELDS_BY_COMPONENT.get(component_type or "", ())
+    )
+
 
 # Component node ``type`` values that load and execute *another* saved flow by
 # id or name at build/run time. On the unauthenticated public path these are an
@@ -279,6 +334,55 @@ def _get_invalid_components(
     return blocked, outdated
 
 
+def _find_code_execution_components(nodes: list[dict]) -> list[str]:
+    """Return labels for every node whose type is a built-in code-execution component.
+
+    Recurses into nested/sub-flow node payloads so a code-execution component cannot be
+    hidden inside an embedded flow definition.
+    """
+    found: list[str] = []
+
+    for node in nodes:
+        node_data = node.get("data", {})
+        node_info = node_data.get("node", {})
+        display_name = node_info.get("display_name") if isinstance(node_info, dict) else None
+
+        component_type = node_data.get("type")
+        if is_code_execution_component(component_type, display_name):
+            display_name = display_name or component_type
+            node_id = node_data.get("id") or node.get("id", "unknown")
+            found.append(f"{display_name} ({node_id})")
+
+        flow_data = node_info.get("flow", {})
+        if isinstance(flow_data, dict):
+            nested_nodes = flow_data.get("data", {}).get("nodes", [])
+            if nested_nodes:
+                found.extend(_find_code_execution_components(nested_nodes))
+
+    return found
+
+
+def check_code_execution_components_and_raise(flow_data: dict | None) -> None:
+    """Block flows containing built-in arbitrary-code-execution components.
+
+    Called when ``block_code_interpreter_components`` is enabled. Raises
+    :class:`CustomComponentValidationError` if any code-execution component is present.
+    """
+    if not flow_data:
+        return
+
+    nodes = flow_data.get("nodes", [])
+    if not nodes:
+        return
+
+    found = _find_code_execution_components(nodes)
+    if found:
+        names = ", ".join(found)
+        logger.warning(f"Flow build blocked: code-execution components are disabled: {names}")
+        message = f"Flow build blocked: code-execution components are not allowed: {names}"
+        raise CustomComponentValidationError(message)
+
+
 def code_hash_matches_any_template(code: str, all_known_hashes: set[str]) -> bool:
     """Check whether code matches any known component template hash."""
     return _compute_code_hash(code) in all_known_hashes
@@ -309,6 +413,38 @@ def get_trusted_code_for_validation(code: str) -> str | None:
         return None
 
     return code_by_hash.get(_compute_code_hash(code))
+
+
+def resolve_trusted_code_for_build(code: str) -> str:
+    """Return the component code to ``exec`` for a build, enforcing restricted-mode substitution.
+
+    In permissive mode (``allow_custom_components=True``, the default) the node's own ``code`` is
+    returned unchanged — no behavior change.
+
+    In restricted mode (``allow_custom_components=False``) the node only reached the build because
+    it cleared the truncated-hash gate. Because that gate is a 48-bit prefix, a second-preimage
+    collision could carry attacker bytes whose hash matches a built-in. Substitute the server's
+    trusted source keyed by the same hash so a collision merely re-runs the server's own
+    component. Fail closed (raise) when no trusted source is known for the hash, rather than fall
+    back to the client bytes.
+    """
+    from lfx.services.deps import get_settings_service
+
+    settings_service = get_settings_service()
+    # Missing settings cannot prove permissive mode, but every consumer of allow_custom_components
+    # in this module treats a missing attribute as the True default, so mirror that here.
+    allow_custom_components = True
+    if settings_service is not None:
+        allow_custom_components = getattr(settings_service.settings, "allow_custom_components", True)
+
+    if allow_custom_components:
+        return code
+
+    trusted = get_trusted_code_for_validation(code)
+    if trusted is None:
+        msg = "Flow build blocked: no trusted server component matches this component's code."
+        raise CustomComponentValidationError(msg)
+    return trusted
 
 
 def check_flow_and_raise(
@@ -368,18 +504,25 @@ def validate_flow_for_current_settings(target: Mapping[str, Any] | Any | None) -
     if settings_service is None:
         raise RuntimeError(SETTINGS_SERVICE_REQUIRED_MESSAGE)
 
-    allow_custom_components = settings_service.settings.allow_custom_components
+    settings = settings_service.settings
+    allow_custom_components = getattr(settings, "allow_custom_components", True)
+    block_code_interpreter_components = getattr(settings, "block_code_interpreter_components", False)
     normalized_flow_data = _extract_flow_data(target)
 
-    # If custom components are disabled and we received a target but couldn't
-    # extract any flow data from it, fail fast rather than silently skipping
-    # validation — the caller passed something we can't verify.
-    if not allow_custom_components and target is not None and normalized_flow_data is None:
+    # If a blocking policy is active and we received a target but couldn't extract any flow
+    # data from it, fail fast rather than silently skipping validation — the caller passed
+    # something we can't verify.
+    if (not allow_custom_components or block_code_interpreter_components) and (
+        target is not None and normalized_flow_data is None
+    ):
         msg = (
             "Flow validation failed: could not extract graph data from the provided target. "
             "Ensure the flow payload or Graph object contains valid graph data."
         )
         raise CustomComponentValidationError(msg)
+
+    if block_code_interpreter_components:
+        check_code_execution_components_and_raise(normalized_flow_data)
 
     type_to_current_hash = get_component_hash_lookups_for_validation() if not allow_custom_components else None
 
@@ -629,12 +772,11 @@ def _collect_blocked_components(
             continue
 
         node_info = node_data.get("node", {})
-        matched_by_type = node_data.get("type") in blocked_types
+        display_name = node_info.get("display_name") if isinstance(node_info, dict) else None
+        matched_by_type = node_data.get("type") in blocked_types or display_name in blocked_types
         matched_by_hash = bool(blocked_hashes) and _node_code_hash(node_info) in blocked_hashes
         if matched_by_type or matched_by_hash:
-            display_name = (node_info.get("display_name") if isinstance(node_info, dict) else None) or node_data.get(
-                "type", "unknown"
-            )
+            display_name = display_name or node_data.get("type", "unknown")
             node_id = node_data.get("id") or node.get("id", "unknown")
             found.append(f"{display_name} ({node_id})")
 
@@ -659,9 +801,9 @@ def validate_public_flow_no_code_execution(target: Mapping[str, Any] | Any | Non
     Two classes of component are rejected on that path:
 
     * Direct code execution (``CODE_EXECUTION_COMPONENT_TYPES``) — the Python
-      interpreter/REPL components, the legacy Python Code Structured tool and
-      the Smart Transform lambda — which run user- or model-supplied code
-      (report H1-3754930).
+      interpreter/REPL components, the legacy Python Code Structured tool,
+      Smart Transform lambda and code-capable agent components — which run
+      user- or model-supplied code (reports H1-3754930 and H1-3813558).
     * Flow invocation (``FLOW_REFERENCE_COMPONENT_TYPES``) — Run Flow, Sub Flow
       and Flow as Tool — which load and execute *another* saved owner flow by
       id/name at runtime. That referenced flow is read straight from the
