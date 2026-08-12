@@ -333,7 +333,6 @@ ag2 = ["ag2>=0.1.0"]
 scrapegraph = ["scrapegraph-py>=1.12.0"]
 apify = ["apify-client>=1.8.1"]
 spider = ["spider-client>=0.0.27,<1.0.0"]
-mrscraper = ["mrscraper-sdk>=0.1.2,<1.0.0"]
 
 # ALTK (Agent Lifecycle Toolkit)
 # Updated to 0.10.1+ for PyTorch 2.6.0 compatibility (addresses torch.load RCE vulnerability)
@@ -463,8 +462,6 @@ complete = [
     #              the lfx-bundles litellm component uses the langchain-openai
     #              client and does not import the litellm package.
     "langflow-base[litellm]",
-    # MrScraper components currently live in lfx core rather than lfx-bundles.
-    "langflow-base[mrscraper]",
 ]
 
 all = [

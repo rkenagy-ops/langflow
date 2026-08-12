@@ -6,14 +6,14 @@ import builtins
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from lfx.components.mrscraper.mrscraper_ai_scraper import MrscraperAiScraper
-from lfx.components.mrscraper.mrscraper_batch_scrape import MrscraperBatchScrape
-from lfx.components.mrscraper.mrscraper_crawl_website import MrscraperCrawlWebsite
-from lfx.components.mrscraper.mrscraper_fetch_html import MrscraperFetchHtml
-from lfx.components.mrscraper.mrscraper_get_result import MrscraperGetResult
-from lfx.components.mrscraper.mrscraper_get_results import MrscraperGetResults
-from lfx.components.mrscraper.mrscraper_run_ai_scraper import MrscraperRunAiScraper
-from lfx.components.mrscraper.mrscraper_run_manual_scraper import MrscraperRunManualScraper
+from lfx_bundles.mrscraper.mrscraper_ai_scraper import MrscraperAiScraper
+from lfx_bundles.mrscraper.mrscraper_batch_scrape import MrscraperBatchScrape
+from lfx_bundles.mrscraper.mrscraper_crawl_website import MrscraperCrawlWebsite
+from lfx_bundles.mrscraper.mrscraper_fetch_html import MrscraperFetchHtml
+from lfx_bundles.mrscraper.mrscraper_get_result import MrscraperGetResult
+from lfx_bundles.mrscraper.mrscraper_get_results import MrscraperGetResults
+from lfx_bundles.mrscraper.mrscraper_run_ai_scraper import MrscraperRunAiScraper
+from lfx_bundles.mrscraper.mrscraper_run_manual_scraper import MrscraperRunManualScraper
 
 # Placeholder token for SDK mocks (not a real credential).
 MOCK_MR_API_TOKEN = "test-mrscraper-sdk-token-placeholder"  # noqa: S105
