@@ -1,5 +1,6 @@
 import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import {
@@ -13,7 +14,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { UPLOAD_ERROR_ALERT } from "@/constants/alerts_constants";
+import { PermissionsProvider } from "@/contexts/permissionsContext";
 import { useUpdateUser } from "@/controllers/API/queries/auth";
 import {
   usePatchFolders,
@@ -37,6 +38,8 @@ import { getObjectsFromFilelist } from "@/helpers/get-objects-from-filelist";
 import useUploadFlow from "@/hooks/flows/use-upload-flow";
 import { useIsMobile } from "@/hooks/use-mobile";
 import useAuthStore from "@/stores/authStore";
+import type { FlowType } from "@/types/flow";
+import { extractApiErrorMessages } from "@/utils/apiError";
 import type { FolderType } from "../../../../../pages/MainPage/entities";
 import useAlertStore from "../../../../../stores/alertStore";
 import useFlowsManagerStore from "../../../../../stores/flowsManagerStore";
@@ -55,6 +58,9 @@ type SideBarFoldersButtonsComponentProps = {
   handleDeleteFolder?: (item: FolderType) => void;
   handleFilesClick?: () => void;
 };
+
+type UploadedFlowFile = FlowType | { flows: FlowType[] };
+
 const SideBarFoldersButtonsComponent = ({
   handleChangeFolder,
   handleDeleteFolder,
@@ -80,6 +86,7 @@ const SideBarFoldersButtonsComponent = ({
     return currentFolder.includes(itemId);
   };
 
+  const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const isMobile = useIsMobile({ maxWidth: 1024 });
@@ -134,18 +141,18 @@ const SideBarFoldersButtonsComponent = ({
         return;
       }
 
-      getObjectsFromFilelist<any>(files)
+      getObjectsFromFilelist<UploadedFlowFile>(files)
         .then((objects) => {
           if (objects.every((flow) => flow.data?.nodes)) {
             uploadFlow({ files })
               .then(() => {
                 setSuccessData({
-                  title: "Uploaded successfully",
+                  title: t("sidebar.uploadSuccess"),
                 });
               })
               .catch((error) => {
                 setErrorData({
-                  title: UPLOAD_ERROR_ALERT,
+                  title: t("errors.upload"),
                   list: [
                     error instanceof Error ? error.message : String(error),
                   ],
@@ -160,14 +167,17 @@ const SideBarFoldersButtonsComponent = ({
                 {
                   onSuccess: () => {
                     setSuccessData({
-                      title: "Project uploaded successfully.",
+                      title: t("sidebar.projectUploadSuccess"),
                     });
                   },
                   onError: (err) => {
                     console.error(err);
                     setErrorData({
-                      title: `Error on uploading your project, try dragging it into an existing project.`,
-                      list: [err["response"]["data"]["message"]],
+                      title: t("sidebar.projectUploadError"),
+                      list: [
+                        err?.response?.data?.detail ??
+                          (err instanceof Error ? err.message : String(err)),
+                      ],
                     });
                   },
                 },
@@ -177,7 +187,7 @@ const SideBarFoldersButtonsComponent = ({
         })
         .catch((error) => {
           setErrorData({
-            title: UPLOAD_ERROR_ALERT,
+            title: t("errors.upload"),
             list: [error instanceof Error ? error.message : String(error)],
           });
         });
@@ -195,7 +205,7 @@ const SideBarFoldersButtonsComponent = ({
         },
         onError: (e) => {
           setErrorData({
-            title: `An error occurred while downloading your project.`,
+            title: t("sidebar.downloadError"),
           });
         },
       },
@@ -215,6 +225,12 @@ const SideBarFoldersButtonsComponent = ({
         onSuccess: (folder) => {
           track("Create New Project");
           handleChangeFolder!(folder.id);
+        },
+        onError: (error) => {
+          setErrorData({
+            title: t("sidebar.projectCreateError"),
+            list: extractApiErrorMessages(error),
+          });
         },
       },
     );
@@ -379,6 +395,7 @@ const SideBarFoldersButtonsComponent = ({
     <Sidebar
       collapsible={isMobile ? "offcanvas" : "none"}
       data-testid="project-sidebar"
+      aria-labelledby="project-sidebar-title"
     >
       <SidebarHeader className="px-4 py-1">
         <HeaderButtons
@@ -391,96 +408,107 @@ const SideBarFoldersButtonsComponent = ({
       <SidebarContent>
         <SidebarGroup className="p-4 py-2">
           <SidebarGroupContent>
-            <SidebarMenu>
-              {!loading ? (
-                folders.length === 0 ? (
-                  <div className="px-2 py-5 text-center text-sm text-muted-foreground">
-                    Start creating a project or flow
-                  </div>
-                ) : (
-                  folders.map((item, index) => {
-                    const editFolderName = editFolders?.filter(
-                      (folder) => folder.name === item.name,
-                    )[0];
-                    return (
-                      <SidebarMenuItem
-                        key={index}
-                        className="group/menu-button"
-                        onMouseEnter={() => setHoveredFolderId(item.id!)}
-                        onMouseLeave={() => setHoveredFolderId(null)}
-                      >
-                        <div className="relative flex w-full">
-                          <SidebarMenuButton
-                            size="md"
-                            onDragOver={(e) => dragOver(e, item.id!)}
-                            onDragEnter={(e) => dragEnter(e, item.id!)}
-                            onDragLeave={dragLeave}
-                            onDrop={(e) => onDrop(e, item.id!)}
-                            key={item.id}
-                            data-testid={`sidebar-nav-${item.name}`}
-                            id={`sidebar-nav-${item.name}`}
-                            isActive={checkPathName(item.id!)}
-                            onClick={() => handleChangeFolder!(item.id!)}
-                            className={cn(
-                              "flex-grow pr-8",
-                              hoveredFolderId === item.id && "bg-accent",
-                              checkHoveringFolder(item.id!),
-                            )}
-                          >
-                            <div
-                              onDoubleClick={(event) => {
-                                handleDoubleClick(event, item);
-                              }}
-                              className="flex w-full items-center justify-between gap-2"
+            <PermissionsProvider
+              resourceType="project"
+              resourceIds={folders
+                .map((folder) => folder.id ?? "")
+                .filter(Boolean)}
+            >
+              <SidebarMenu>
+                {!loading ? (
+                  folders.length === 0 ? (
+                    <div className="px-2 py-5 text-center text-sm text-muted-foreground">
+                      {t("sidebar.emptyMessage")}
+                    </div>
+                  ) : (
+                    folders.map((item, index) => {
+                      const editFolderName = editFolders?.filter(
+                        (folder) => folder.name === item.name,
+                      )[0];
+                      return (
+                        <SidebarMenuItem
+                          key={index}
+                          className="group/menu-button"
+                          onMouseEnter={() => setHoveredFolderId(item.id!)}
+                          onMouseLeave={() => setHoveredFolderId(null)}
+                        >
+                          <div className="relative flex w-full">
+                            <SidebarMenuButton
+                              size="md"
+                              onDragOver={(e) => dragOver(e, item.id!)}
+                              onDragEnter={(e) => dragEnter(e, item.id!)}
+                              onDragLeave={dragLeave}
+                              onDrop={(e) => onDrop(e, item.id!)}
+                              key={item.id}
+                              data-testid={`sidebar-nav-${item.name}`}
+                              id={`sidebar-nav-${item.name}`}
+                              isActive={checkPathName(item.id!)}
+                              onClick={() => handleChangeFolder!(item.id!)}
+                              className={cn(
+                                "flex-grow pr-8",
+                                hoveredFolderId === item.id && "bg-accent",
+                                checkHoveringFolder(item.id!),
+                              )}
                             >
-                              <div className="flex flex-1 items-center gap-2">
-                                {editFolderName?.edit && !isUpdatingFolder ? (
-                                  <InputEditFolderName
-                                    handleEditFolderName={handleEditFolderName}
-                                    item={item}
-                                    refInput={refInput}
-                                    handleKeyDownFn={handleKeyDownFn}
-                                    handleEditNameFolder={handleEditNameFolder}
-                                    editFolderName={editFolderName}
-                                    foldersNames={foldersNames}
-                                    handleKeyDown={handleKeyDown}
-                                  />
-                                ) : (
-                                  <span className="block w-0 grow truncate text-sm opacity-100">
-                                    {item.name}
-                                  </span>
-                                )}
+                              <div
+                                onDoubleClick={(event) => {
+                                  handleDoubleClick(event, item);
+                                }}
+                                className="flex w-full items-center justify-between gap-2"
+                              >
+                                <div className="flex flex-1 items-center gap-2">
+                                  {editFolderName?.edit && !isUpdatingFolder ? (
+                                    <InputEditFolderName
+                                      handleEditFolderName={
+                                        handleEditFolderName
+                                      }
+                                      item={item}
+                                      refInput={refInput}
+                                      handleKeyDownFn={handleKeyDownFn}
+                                      handleEditNameFolder={
+                                        handleEditNameFolder
+                                      }
+                                      editFolderName={editFolderName}
+                                      foldersNames={foldersNames}
+                                      handleKeyDown={handleKeyDown}
+                                    />
+                                  ) : (
+                                    <span className="block w-0 grow truncate text-sm opacity-100">
+                                      {item.name}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
+                            </SidebarMenuButton>
+                            <div
+                              className="absolute right-2 top-[0.45rem] flex items-center hover:text-foreground"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <SelectOptions
+                                item={item}
+                                handleDeleteFolder={handleDeleteFolder}
+                                handleDownloadFolder={() =>
+                                  handleDownloadFolder(item.id!, item.name)
+                                }
+                                handleSelectFolderToRename={
+                                  handleSelectFolderToRename
+                                }
+                                checkPathName={checkPathName}
+                              />
                             </div>
-                          </SidebarMenuButton>
-                          <div
-                            className="absolute right-2 top-[0.45rem] flex items-center hover:text-foreground"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <SelectOptions
-                              item={item}
-                              handleDeleteFolder={handleDeleteFolder}
-                              handleDownloadFolder={() =>
-                                handleDownloadFolder(item.id!, item.name)
-                              }
-                              handleSelectFolderToRename={
-                                handleSelectFolderToRename
-                              }
-                              checkPathName={checkPathName}
-                            />
                           </div>
-                        </div>
-                      </SidebarMenuItem>
-                    );
-                  })
-                )
-              ) : (
-                <>
-                  <SidebarFolderSkeleton />
-                  <SidebarFolderSkeleton />
-                </>
-              )}
-            </SidebarMenu>
+                        </SidebarMenuItem>
+                      );
+                    })
+                  )
+                ) : (
+                  <>
+                    <SidebarFolderSkeleton />
+                    <SidebarFolderSkeleton />
+                  </>
+                )}
+              </SidebarMenu>
+            </PermissionsProvider>
           </SidebarGroupContent>
         </SidebarGroup>
         <div className="flex-1" />
@@ -503,7 +531,7 @@ const SideBarFoldersButtonsComponent = ({
                 className="text-sm"
               >
                 <ForwardedIconComponent name="Library" className="h-4 w-4" />
-                Knowledge
+                {t("sidebar.knowledge")}
               </SidebarMenuButton>
             )}
             <SidebarMenuButton
@@ -512,7 +540,7 @@ const SideBarFoldersButtonsComponent = ({
               className="text-sm"
             >
               <ForwardedIconComponent name="File" className="h-4 w-4" />
-              My Files
+              {t("sidebar.myFiles")}
             </SidebarMenuButton>
           </div>
         </SidebarFooter>

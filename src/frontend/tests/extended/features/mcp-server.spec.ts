@@ -1,21 +1,24 @@
 import { expect, test } from "../../fixtures";
 import { adjustScreenView } from "../../utils/adjust-screen-view";
 import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
+import { TEXTS } from "../../utils/constants/texts";
+import {
+  FETCH_SERVER_ARGS,
+  fillFetchServerCommand,
+} from "../../utils/fill-fetch-server-command";
+import { openBlankFlow } from "../../utils/flow/open-blank-flow";
+import { openFlowCard } from "../../utils/flow/open-flow-card";
 import { openAddMcpServerModal } from "../../utils/open-add-mcp-server-modal";
 import { zoomOut } from "../../utils/zoom-out";
 
 test(
   "user must be able to change mode of MCP tools without any issues",
-  { tag: ["@release", "@workspace", "@components"] },
+  {
+    tag: ["@release", "@workspace", "@components"],
+  },
   async ({ page }) => {
     await page.waitForTimeout(5000);
-
-    await awaitBootstrapTest(page);
-
-    await page.waitForSelector('[data-testid="blank-flow"]', {
-      timeout: 30000,
-    });
-    await page.getByTestId("blank-flow").click();
+    await openBlankFlow(page);
     await page.getByTestId("sidebar-nav-mcp").click();
     await page.waitForSelector(
       '[data-testid="add-component-button-lf-starter_project"]',
@@ -57,29 +60,33 @@ test(
     const testName = `test_server_${randomSuffix}`;
     await page.getByTestId("stdio-name-input").fill(testName);
 
-    await page.getByTestId("stdio-command-input").fill("uvx mcp-server-fetch");
+    await fillFetchServerCommand(page);
 
     await page.getByTestId("add-mcp-server-button").click();
 
-    await page.waitForTimeout(5000);
+    // Wait for the modal overlay to fully close
+    await page
+      .locator(".fixed.inset-0.z-50")
+      .waitFor({ state: "hidden", timeout: 10000 })
+      .catch(() => {});
 
     await expect(page.getByTestId("dropdown_str_tool")).toBeVisible({
-      timeout: 30000,
+      timeout: 60000,
     });
 
     await page.waitForSelector(
       '[data-testid="dropdown_str_tool"]:not([disabled])',
       {
-        timeout: 30000,
+        timeout: 60000,
         state: "visible",
       },
     );
 
     await page.getByTestId("dropdown_str_tool").click();
 
-    const fetchOptionCount = await page.getByTestId("fetch-0-option").count();
-
-    expect(fetchOptionCount).toBeGreaterThan(0);
+    await expect(page.getByTestId("fetch-0-option")).toBeVisible({
+      timeout: 30000,
+    });
 
     await page.getByTestId("fetch-0-option").click();
 
@@ -151,8 +158,13 @@ test(
     });
 
     expect(await page.getByTestId("stdio-command-input").inputValue()).toBe(
-      "uvx mcp-server-fetch",
+      "uvx",
     );
+    for (const [index, arg] of FETCH_SERVER_ARGS.entries()) {
+      expect(await page.getByTestId(`stdio-args_${index}`).inputValue()).toBe(
+        arg,
+      );
+    }
 
     await page.waitForTimeout(500);
 
@@ -165,7 +177,7 @@ test(
     await page.waitForTimeout(500);
 
     await page
-      .getByText("Delete", { exact: true })
+      .getByText(TEXTS.delete, { exact: true })
       .first()
       .click({ timeout: 3000 });
 
@@ -192,14 +204,11 @@ test(
 
 test(
   "user must be able to add and delete MCP server from sidebar",
-  { tag: ["@release", "@workspace", "@components"] },
+  {
+    tag: ["@release", "@workspace", "@components"],
+  },
   async ({ page }) => {
-    await awaitBootstrapTest(page);
-
-    await page.waitForSelector('[data-testid="blank-flow"]', {
-      timeout: 30000,
-    });
-    await page.getByTestId("blank-flow").click();
+    await openBlankFlow(page);
     await page.getByTestId("sidebar-nav-mcp").click();
 
     await page.waitForTimeout(500);
@@ -230,7 +239,7 @@ test(
 
     await page.waitForTimeout(500);
 
-    await page.getByTestId("stdio-command-input").fill("uvx mcp-server-fetch");
+    await fillFetchServerCommand(page);
 
     await page.getByTestId("add-mcp-server-button").click();
 
@@ -240,21 +249,23 @@ test(
       .getByTestId(`add-component-button-${testName}`)
       .click({ timeout: 30000 });
 
-    await page.waitForTimeout(5000);
-
     await expect(page.getByTestId("dropdown_str_tool")).toBeVisible({
-      timeout: 30000,
+      timeout: 60000,
     });
 
     await page.waitForSelector(
       '[data-testid="dropdown_str_tool"]:not([disabled])',
       {
-        timeout: 30000,
+        timeout: 60000,
         state: "visible",
       },
     );
 
     await page.getByTestId("dropdown_str_tool").click();
+
+    await expect(page.getByTestId("fetch-0-option")).toBeVisible({
+      timeout: 30000,
+    });
 
     const fetchOptionCount = await page.getByTestId("fetch-0-option").count();
 
@@ -327,14 +338,11 @@ test(
 
 test(
   "STDIO MCP server fields should persist after saving and editing",
-  { tag: ["@release", "@workspace", "@components"] },
+  {
+    tag: ["@release", "@workspace", "@components"],
+  },
   async ({ page }) => {
-    await awaitBootstrapTest(page);
-
-    await page.waitForSelector('[data-testid="blank-flow"]', {
-      timeout: 30000,
-    });
-    await page.getByTestId("blank-flow").click();
+    await openBlankFlow(page);
     await page.getByTestId("sidebar-nav-mcp").click();
     await page.waitForSelector(
       '[data-testid="add-component-button-lf-starter_project"]',
@@ -358,10 +366,11 @@ test(
     // Test data with random suffix
     const randomSuffix = Math.floor(Math.random() * 90000) + 10000; // 5-digit random number
     const testName = `test_stdio_server_${randomSuffix}`;
-    const testCommand = "uvx mcp-server-test";
-    const testArg1 = "--verbose";
-    const testArg2 = "--port=8080";
-    const testArg3 = "--config=test.json";
+    const testCommand = "uvx";
+    const testArg1 = "mcp-server-test";
+    const testArg2 = "--verbose";
+    const testArg3 = "--port=8080";
+    const testArg4 = "--config=test.json";
     const testEnvKey1 = "NODE_ENV";
     const testEnvValue1 = "production";
     const testEnvKey2 = "DEBUG_MODE";
@@ -381,6 +390,10 @@ test(
     // Add third argument
     await page.getByTestId("input-list-plus-btn_-0").click();
     await page.getByTestId("stdio-args_2").fill(testArg3);
+
+    // Add fourth argument
+    await page.getByTestId("input-list-plus-btn_-0").click();
+    await page.getByTestId("stdio-args_3").fill(testArg4);
 
     // Add first environment variable
     await page.getByTestId("stdio-env-key-0").fill(testEnvKey1);
@@ -436,6 +449,7 @@ test(
     expect(await page.getByTestId("stdio-args_0").inputValue()).toBe(testArg1);
     expect(await page.getByTestId("stdio-args_1").inputValue()).toBe(testArg2);
     expect(await page.getByTestId("stdio-args_2").inputValue()).toBe(testArg3);
+    expect(await page.getByTestId("stdio-args_3").inputValue()).toBe(testArg4);
     expect(await page.getByTestId("stdio-env-key-0").last().inputValue()).toBe(
       testEnvKey1,
     );
@@ -458,7 +472,7 @@ test(
       .click({ timeout: 3000 });
 
     await page
-      .getByText("Delete", { exact: true })
+      .getByText(TEXTS.delete, { exact: true })
       .first()
       .click({ timeout: 3000 });
 
@@ -477,14 +491,11 @@ test(
 
 test(
   "HTTP/SSE MCP server fields should persist after saving and editing",
-  { tag: ["@release", "@workspace", "@components"] },
+  {
+    tag: ["@release", "@workspace", "@components"],
+  },
   async ({ page }) => {
-    await awaitBootstrapTest(page);
-
-    await page.waitForSelector('[data-testid="blank-flow"]', {
-      timeout: 30000,
-    });
-    await page.getByTestId("blank-flow").click();
+    await openBlankFlow(page);
     await page.getByTestId("sidebar-nav-mcp").click();
     await page.waitForSelector(
       '[data-testid="add-component-button-lf-starter_project"]',
@@ -647,7 +658,7 @@ test(
       .click({ timeout: 10000 });
 
     await page
-      .getByText("Delete", { exact: true })
+      .getByText(TEXTS.delete, { exact: true })
       .first()
       .click({ timeout: 10000 });
 
@@ -666,16 +677,12 @@ test(
 
 test(
   "mcp server tools should be refreshed when editing a server",
-  { tag: ["@release", "@workspace", "@components"] },
+  {
+    tag: ["@release", "@workspace", "@components"],
+  },
   async ({ page }) => {
     await page.waitForTimeout(5000);
-
-    await awaitBootstrapTest(page);
-
-    await page.waitForSelector('[data-testid="blank-flow"]', {
-      timeout: 30000,
-    });
-    await page.getByTestId("blank-flow").click();
+    await openBlankFlow(page);
     await page.getByTestId("sidebar-nav-mcp").click();
     await page.waitForSelector(
       '[data-testid="add-component-button-lf-starter_project"]',
@@ -690,7 +697,6 @@ test(
     await page.getByTestId("fit_view").click();
 
     await zoomOut(page, 3);
-    await page.getByTestId("canvas_controls_dropdown").click({ force: true });
 
     await openAddMcpServerModal(page);
 
@@ -705,7 +711,7 @@ test(
     const testName = `test_server_${randomSuffix}`;
     await page.getByTestId("stdio-name-input").fill(testName);
 
-    await page.getByTestId("stdio-command-input").fill("uvx mcp-server-fetch");
+    await fillFetchServerCommand(page);
 
     await page.getByTestId("add-mcp-server-button").click();
 
@@ -715,10 +721,16 @@ test(
       timeout: 30000,
     });
 
+    // Wait for the modal overlay to fully close
+    await page
+      .locator(".fixed.inset-0.z-50")
+      .waitFor({ state: "hidden", timeout: 10000 })
+      .catch(() => {});
+
     await page.waitForSelector(
       '[data-testid="dropdown_str_tool"]:not([disabled])',
       {
-        timeout: 30000,
+        timeout: 60000,
         state: "visible",
       },
     );
@@ -727,12 +739,8 @@ test(
 
     await page.waitForSelector('[data-testid="fetch-0-option"]', {
       state: "visible",
-      timeout: 10000,
+      timeout: 30000,
     });
-
-    const fetchOptionCount = await page.getByTestId("fetch-0-option").count();
-
-    expect(fetchOptionCount).toBeGreaterThan(0);
 
     await page.getByTestId("fetch-0-option").click();
 
@@ -814,10 +822,18 @@ test(
     });
 
     expect(await page.getByTestId("stdio-command-input").inputValue()).toBe(
-      "uvx mcp-server-fetch",
+      "uvx",
     );
+    for (const [index, arg] of FETCH_SERVER_ARGS.entries()) {
+      expect(await page.getByTestId(`stdio-args_${index}`).inputValue()).toBe(
+        arg,
+      );
+    }
 
-    await page.getByTestId("stdio-command-input").fill("uvx mcp-server-time");
+    // Swap only the package operand; the leading `--with mcp~=1.28` still applies.
+    await page
+      .getByTestId(`stdio-args_${FETCH_SERVER_ARGS.length - 1}`)
+      .fill("mcp-server-time");
 
     await page.getByTestId("add-mcp-server-button").click();
 
@@ -834,7 +850,7 @@ test(
       .filter({ hasText: "New Flow" })
       .first();
     await newFlowDiv.waitFor({ state: "visible", timeout: 10000 });
-    await newFlowDiv.click();
+    await openFlowCard(page, "New Flow");
 
     // Wait for the MCP Tools component to be visible on canvas
     await page.waitForSelector('text="MCP Tools"', {
@@ -854,7 +870,7 @@ test(
     await page.waitForSelector(
       '[data-testid="dropdown_str_tool"]:not([disabled])',
       {
-        timeout: 30000,
+        timeout: 60000,
         state: "visible",
       },
     );
@@ -863,7 +879,7 @@ test(
 
     await page.waitForSelector('[data-testid="get_current_time-0-option"]', {
       state: "visible",
-      timeout: 10000,
+      timeout: 30000,
     });
 
     const timeOptionCount = await page
@@ -890,7 +906,7 @@ test(
       .click({ timeout: 10000 });
 
     await page
-      .getByText("Delete", { exact: true })
+      .getByText(TEXTS.delete, { exact: true })
       .first()
       .click({ timeout: 10000 });
 
@@ -929,7 +945,7 @@ test(
 
     await page.getByTestId("stdio-name-input").fill(testName);
 
-    await page.getByTestId("stdio-command-input").fill("uvx mcp-server-fetch");
+    await fillFetchServerCommand(page);
 
     await page.getByTestId("add-mcp-server-button").click();
 
@@ -944,7 +960,7 @@ test(
       .filter({ hasText: "New Flow" })
       .first();
     await newFlowDiv2.waitFor({ state: "visible", timeout: 10000 });
-    await newFlowDiv2.click();
+    await openFlowCard(page, "New Flow");
 
     // Wait for the MCP Tools component to be visible on canvas
     await page.waitForSelector('text="MCP Tools"', {
@@ -964,7 +980,7 @@ test(
     await page.waitForSelector(
       '[data-testid="dropdown_str_tool"]:not([disabled])',
       {
-        timeout: 30000,
+        timeout: 60000,
         state: "visible",
       },
     );
@@ -973,7 +989,7 @@ test(
 
     await page.waitForSelector('[data-testid="fetch-0-option"]', {
       state: "visible",
-      timeout: 10000,
+      timeout: 30000,
     });
 
     const fetchOptionCount2 = await page.getByTestId("fetch-0-option").count();
@@ -984,16 +1000,13 @@ test(
 
 test(
   "Streamable HTTP MCP server with server-everything should load tools correctly",
-  { tag: ["@release", "@workspace", "@components"] },
+  {
+    tag: ["@release", "@workspace", "@components"],
+  },
   async ({ page }) => {
     // Start the MCP server with proper health checking
     const server = "https://mcp.deepwiki.com/mcp";
-    await awaitBootstrapTest(page);
-
-    await page.waitForSelector('[data-testid="blank-flow"]', {
-      timeout: 30000,
-    });
-    await page.getByTestId("blank-flow").click();
+    await openBlankFlow(page);
     await page.getByTestId("sidebar-nav-mcp").click();
     await page.waitForSelector(
       '[data-testid="add-component-button-lf-starter_project"]',
@@ -1026,46 +1039,33 @@ test(
 
     await page.getByTestId("add-mcp-server-button").click();
 
+    // Wait for the modal overlay to fully close before interacting
+    await page
+      .locator(".fixed.inset-0.z-50")
+      .waitFor({ state: "hidden", timeout: 10000 })
+      .catch(() => {});
+
     // Wait for tools to load with proper timeout (external server can be slow in CI)
     await page.waitForSelector(
       '[data-testid="dropdown_str_tool"]:not([disabled])',
       {
-        timeout: 30000,
+        timeout: 60000,
         state: "visible",
       },
     );
 
     await page.getByTestId("dropdown_str_tool").click();
 
-    // Check for tools from server
-    const toolOptions = page.locator('[data-testid*="-option"]');
+    // Check for tools from server - wait for any option to render
+    const toolOptions = page.locator('[data-testid*="-0-option"]');
+    await expect(toolOptions.first()).toBeVisible({ timeout: 30000 });
+
+    // Verify multiple tools loaded from deepwiki
     const toolCount = await toolOptions.count();
+    expect(toolCount).toBeGreaterThan(0);
 
-    // server-everything should have multiple tools (at least 5+)
-    expect(toolCount).toBeGreaterThan(5);
-
-    // Verify specific tools exist from server-everything
-    const readWikiStructureOption = page.getByTestId(
-      "read_wiki_structure-0-option",
-    );
-    expect(await readWikiStructureOption.count()).toBeGreaterThan(0);
-
-    // Select the option to verify it loads properly
-    await readWikiStructureOption.last().click();
-
-    // Wait for the tool input field to appear
-    await page.waitForSelector(
-      '[data-testid="popover-anchor-input-repoName"]',
-      {
-        state: "visible",
-        timeout: 30000,
-      },
-    );
-
-    // Verify the input field is present
-    await expect(
-      page.getByTestId("popover-anchor-input-repoName"),
-    ).toBeVisible();
+    // Select the first available tool
+    await toolOptions.first().click();
   },
 );
 

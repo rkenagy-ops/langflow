@@ -12,11 +12,15 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 from lfx.cli.script_loader import extract_structured_result
 from lfx.events.event_manager import EventManager, create_default_event_manager
+from lfx.execution import get_default_coordinator
 from lfx.log.logger import logger
 from lfx.schema.schema import InputValueRequest
+from lfx.utils.flow_validation import CustomComponentValidationError
 
+from langflow.agentic.services.flow_run import extract_graph_token_usage
 from langflow.agentic.services.flow_types import (
     STREAMING_QUEUE_MAX_SIZE,
+    FlowExecutionError,
     FlowExecutionResult,
 )
 from langflow.agentic.services.helpers.event_consumer import consume_streaming_events
@@ -48,10 +52,20 @@ async def _run_graph_with_events(
                 graph.context["request_variables"] = {}
             graph.context["request_variables"].update(global_variables)
 
+        flow_id = (global_variables or {}).get("FLOW_ID")
+        if flow_id:
+            graph.flow_id = flow_id
+        graph.flow_name = graph.flow_name or "Assistant Flow"
+
         graph.prepare()
         inputs = InputValueRequest(input_value=input_value) if input_value else None
 
-        results = [result async for result in graph.async_start(inputs=inputs, event_manager=event_manager)]
+        results = [
+            payload
+            async for payload in get_default_coordinator().stream(
+                graph, initial_inputs=inputs, event_manager=event_manager
+            )
+        ]
         execution_result.result = extract_structured_result(results)
     except Exception as e:  # noqa: BLE001
         execution_result.error = e
@@ -96,7 +110,14 @@ async def execute_flow_file(
     flow_path, flow_type = resolve_flow_path(flow_filename)
 
     try:
-        graph = await load_graph_for_execution(flow_path, flow_type, provider, model_name, api_key_var)
+        graph = await load_graph_for_execution(
+            flow_path,
+            flow_type,
+            provider,
+            model_name,
+            api_key_var,
+            provider_vars=global_variables,
+        )
 
         if user_id:
             graph.user_id = user_id
@@ -108,17 +129,30 @@ async def execute_flow_file(
                 graph.context["request_variables"] = {}
             graph.context["request_variables"].update(global_variables)
 
+        flow_id = (global_variables or {}).get("FLOW_ID")
+        if flow_id:
+            graph.flow_id = flow_id
+        graph.flow_name = graph.flow_name or flow_filename
+
         graph.prepare()
         inputs = InputValueRequest(input_value=input_value) if input_value else None
 
-        results = [result async for result in graph.async_start(inputs=inputs)]
-        return extract_structured_result(results)
-
+        results = [payload async for payload in get_default_coordinator().stream(graph, initial_inputs=inputs)]
+        flow_result = extract_structured_result(results)
     except HTTPException:
         raise
-    except Exception as e:
+    except CustomComponentValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except ValueError as e:
         logger.error(f"Flow execution error: {e}")
         raise HTTPException(status_code=500, detail="An error occurred while executing the flow.") from e
+    except Exception as e:
+        logger.error(f"Flow execution error: {e}")
+        raise HTTPException(status_code=500, detail="An internal error occurred while executing the flow.") from e
+    else:
+        if isinstance(flow_result, dict):
+            flow_result["_metrics"] = extract_graph_token_usage(graph)
+        return flow_result
 
 
 async def execute_flow_file_streaming(
@@ -164,7 +198,17 @@ async def execute_flow_file_streaming(
     flow_path, flow_type = resolve_flow_path(flow_filename)
 
     try:
-        graph = await load_graph_for_execution(flow_path, flow_type, provider, model_name, api_key_var)
+        graph = await load_graph_for_execution(
+            flow_path,
+            flow_type,
+            provider,
+            model_name,
+            api_key_var,
+            provider_vars=global_variables,
+        )
+    except CustomComponentValidationError as e:
+        logger.error(f"Flow preparation error: {e}")
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except (json.JSONDecodeError, OSError, ValueError) as e:
         logger.error(f"Flow preparation error: {e}")
         raise HTTPException(status_code=500, detail="An error occurred while preparing the flow.") from e
@@ -191,6 +235,8 @@ async def execute_flow_file_streaming(
         async for event_type, chunk in consume_streaming_events(event_queue, is_disconnected, cancel_event):
             if event_type == "token":
                 yield ("token", chunk)
+            elif event_type == "flow_preview":
+                yield ("flow_preview", chunk)
             elif event_type == "end":
                 break
             elif event_type == "cancelled":
@@ -212,11 +258,18 @@ async def execute_flow_file_streaming(
         return
 
     if execution_result.has_error:
-        raise HTTPException(
-            status_code=500, detail="An error occurred while executing the flow."
+        logger.error(f"Flow execution error: {execution_result.error}")
+        # Raise a FlowExecutionError that keeps the raw error internal:
+        # the public `detail` stays generic so no stack traces leak to HTTP clients,
+        # while internal callers read `original_error_message` to build friendly UX.
+        raise FlowExecutionError(
+            original_error_message=str(execution_result.error),
         ) from execution_result.error
 
-    yield ("end", execution_result.result if execution_result.has_result else {})
+    end_payload = execution_result.result if execution_result.has_result else {}
+    if isinstance(end_payload, dict):
+        end_payload["_metrics"] = extract_graph_token_usage(graph)
+    yield ("end", end_payload)
 
 
 def extract_response_text(result: dict) -> str:

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +12,7 @@ import { usePostValidatePrompt } from "@/controllers/API/queries/nodes/use-post-
 import MustachePromptModal from "@/modals/mustachePromptModal";
 import PromptModal from "@/modals/promptModal";
 import { cn } from "@/utils/utils";
+import { getNodeScopedDomId } from "../../helpers/get-node-scoped-dom-id";
 import { getPlaceholder } from "../../helpers/get-placeholder-disabled";
 import type { InputProps, PromptAreaComponentType } from "../../types";
 
@@ -28,9 +30,10 @@ export const generateUniqueVariableName = (
     ? /\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}/g
     : /\{([^{}]+)\}/g;
   const existingVariables = new Set<string>();
-  let match: RegExpExecArray | null;
-  while ((match = variableRegex.exec(templateValue)) !== null) {
+  let match: RegExpExecArray | null = variableRegex.exec(templateValue);
+  while (match !== null) {
     existingVariables.add(match[1]);
+    match = variableRegex.exec(templateValue);
   }
 
   let variableName = "variable_name";
@@ -53,10 +56,12 @@ export default function AccordionPromptComponent({
   value,
   disabled,
   id = "",
+  nodeId,
   readonly = false,
   showParameter = false,
   isDoubleBrackets = false,
 }: InputProps<string, PromptAreaComponentType>): JSX.Element {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(true);
   const [internalValue, setInternalValue] = useState(value);
   const [isScrollable, setIsScrollable] = useState(false);
@@ -564,7 +569,7 @@ export default function AccordionPromptComponent({
             onClick={handleAddVariable}
             disabled={disabled || readonly}
             className="h-6 w-6 p-0 text-muted-foreground"
-            title="Add variable"
+            title={t("accordion.addVariable")}
           >
             <span className="text-xs">
               {isDoubleBrackets ? "{{+}}" : "{+}"}
@@ -595,7 +600,7 @@ export default function AccordionPromptComponent({
               onInput={handleInput}
               onKeyDown={handleKeyDown}
               suppressContentEditableWarning
-              id={id}
+              id={getNodeScopedDomId(id, nodeId)}
               data-testid={id}
               className={cn(
                 "relative min-h-10 overflow-y-auto rounded-md border bg-background px-3 py-2 pr-8 text-sm outline-none break-words whitespace-pre-wrap",
@@ -614,7 +619,7 @@ export default function AccordionPromptComponent({
             {!disabled && (
               <div
                 className={cn(
-                  "absolute top-1 z-10 flex items-center gap-1",
+                  "absolute top-2 z-10 flex items-center gap-1",
                   isScrollable ? "right-3" : "right-1",
                 )}
               >
@@ -632,7 +637,7 @@ export default function AccordionPromptComponent({
                     variant="ghost"
                     size="sm"
                     className="h-6 w-6 p-0 text-muted-foreground"
-                    title="Fullscreen"
+                    title={t("accordion.fullscreen")}
                     data-testid={
                       isDoubleBrackets
                         ? "button_open_mustache_prompt_modal"

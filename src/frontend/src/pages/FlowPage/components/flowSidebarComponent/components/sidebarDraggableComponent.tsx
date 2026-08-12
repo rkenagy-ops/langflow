@@ -1,4 +1,5 @@
 import { type DragEventHandler, forwardRef, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import IconComponent, {
   ForwardedIconComponent,
 } from "@/components/common/genericIconComponent";
@@ -59,6 +60,7 @@ export const SidebarDraggableComponent = forwardRef(
     },
     ref,
   ) => {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const { deleteFlow } = useDeleteFlow();
     const flows = useFlowsManagerStore((state) => state.flows);
@@ -219,7 +221,10 @@ export const SidebarDraggableComponent = forwardRef(
                     name="GripVertical"
                     className="h-4 w-4 shrink-0 text-muted-foreground group-hover/draggable:text-primary"
                   />
-                  <SelectTrigger tabIndex={-1}></SelectTrigger>
+                  <SelectTrigger
+                    tabIndex={-1}
+                    aria-label={t("folder.options")}
+                  ></SelectTrigger>
                   <SelectContent
                     position="popper"
                     side="bottom"
@@ -236,7 +241,7 @@ export const SidebarDraggableComponent = forwardRef(
                           name="Download"
                           className="relative top-0.5 mr-2 h-4 w-4"
                         />{" "}
-                        Download{" "}
+                        {t("sidebar.download")}{" "}
                       </div>{" "}
                     </SelectItem>
                     {(!official || onDelete) && (
@@ -249,7 +254,7 @@ export const SidebarDraggableComponent = forwardRef(
                             name="Trash2"
                             className="relative top-0.5 mr-2 h-4 w-4"
                           />{" "}
-                          Delete{" "}
+                          {t("sidebar.delete")}{" "}
                         </div>{" "}
                       </SelectItem>
                     )}

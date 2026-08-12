@@ -207,6 +207,36 @@ class TestReadComponentIndex:
 
         assert result is None
 
+    def test_read_index_package_not_found(self, tmp_path):
+        """Test reading index when lfx package metadata is unavailable (e.g. Docker workspace install)."""
+        from importlib.metadata import PackageNotFoundError
+
+        index = {
+            "version": "0.4.0",
+            "entries": [["category1", {"comp1": {"template": {}}}]],
+        }
+        payload = orjson.dumps(index, option=orjson.OPT_SORT_KEYS)
+        index["sha256"] = hashlib.sha256(payload).hexdigest()
+
+        with (
+            patch("lfx.interface.components.inspect.getfile") as mock_getfile,
+            patch("importlib.metadata.version") as mock_version,
+        ):
+            mock_getfile.return_value = str(tmp_path / "lfx" / "__init__.py")
+            mock_version.side_effect = PackageNotFoundError("lfx")
+
+            (tmp_path / "lfx" / "_assets").mkdir(parents=True)
+            (tmp_path / "lfx" / "_assets" / "component_index.json").write_bytes(
+                orjson.dumps(index, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2)
+            )
+
+            result = _read_component_index()
+
+        # Should succeed - version check skipped when metadata unavailable
+        assert result is not None
+        assert result["version"] == "0.4.0"
+        assert "entries" in result
+
     def test_read_index_custom_path_file(self, tmp_path):
         """Test reading index from custom file path."""
         index = {
@@ -272,7 +302,7 @@ class TestSaveGeneratedIndex:
         cache_file = tmp_path / "component_index.json"
         monkeypatch.setattr("lfx.interface.components._get_cache_path", lambda: cache_file)
 
-        with patch("importlib.metadata.version", return_value="0.1.12"):
+        with patch("importlib.metadata.version", return_value="0.1.12") as mock_version:
             _save_generated_index(modules_dict)
 
         assert cache_file.exists()
@@ -282,6 +312,7 @@ class TestSaveGeneratedIndex:
         assert "entries" in saved_index
         assert "sha256" in saved_index
         assert len(saved_index["entries"]) == 2
+        mock_version.assert_called_once_with("lfx")
 
     def test_save_generated_index_empty_dict(self, tmp_path, monkeypatch):
         """Test saving empty modules dict."""

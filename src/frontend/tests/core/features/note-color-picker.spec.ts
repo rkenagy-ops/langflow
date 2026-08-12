@@ -4,7 +4,7 @@ import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
 
 test(
   "user should be able to change note colors using the color picker",
-  { tag: ["@release", "@workspace", "@notes"] },
+  { tag: ["@release", "@workspace"] },
   async ({ page }) => {
     await awaitBootstrapTest(page);
 
@@ -15,7 +15,7 @@ test(
     await page.getByTestId("blank-flow").click();
 
     // Add a sticky note
-    await page.getByTestId("sidebar-nav-add_note").click();
+    await page.getByTestId("canvas-add-note-button").click();
     const targetElement = page.locator('//*[@id="react-flow-id"]');
     await targetElement.click();
     await page.mouse.up();
@@ -109,7 +109,7 @@ test(
 
 test(
   "user should be able to use custom color picker for notes",
-  { tag: ["@release", "@workspace", "@notes"] },
+  { tag: ["@release", "@workspace"] },
   async ({ page }) => {
     await awaitBootstrapTest(page);
 
@@ -119,7 +119,7 @@ test(
     await page.getByTestId("blank-flow").click();
 
     // Add a sticky note
-    await page.getByTestId("sidebar-nav-add_note").click();
+    await page.getByTestId("canvas-add-note-button").click();
     const targetElement = page.locator('//*[@id="react-flow-id"]');
     await targetElement.click();
     await page.mouse.up();

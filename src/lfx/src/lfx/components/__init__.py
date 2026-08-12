@@ -15,7 +15,6 @@ if TYPE_CHECKING:
         amazon,
         anthropic,
         apify,
-        arxiv,
         assemblyai,
         azure,
         baidu,
@@ -26,6 +25,7 @@ if TYPE_CHECKING:
         cleanlab,
         clickhouse,
         cloudflare,
+        codeagents,
         cohere,
         composio,
         confluence,
@@ -37,13 +37,11 @@ if TYPE_CHECKING:
         datastax,
         deactivated,
         deepseek,
-        docling,
         documentloaders,
-        duckduckgo,
         elastic,
         embeddings,
         exa,
-        firecrawl,
+        files_ingestion,
         git,
         glean,
         google,
@@ -51,7 +49,6 @@ if TYPE_CHECKING:
         helpers,
         homeassistant,
         huggingface,
-        ibm,
         icosacomputing,
         input_output,
         jigsawstack,
@@ -119,7 +116,6 @@ _dynamic_imports = {
     "amazon": "__module__",
     "anthropic": "__module__",
     "apify": "__module__",
-    "arxiv": "__module__",
     "assemblyai": "__module__",
     "azure": "__module__",
     "baidu": "__module__",
@@ -136,19 +132,18 @@ _dynamic_imports = {
     "couchbase": "__module__",
     "crewai": "__module__",
     "cuga": "__module__",
+    "codeagents": "__module__",
     "custom_component": "__module__",
     "data": "__module__",
     "datastax": "__module__",
     "deactivated": "__module__",
     "deepseek": "__module__",
-    "docling": "__module__",
     "documentloaders": "__module__",
-    "duckduckgo": "__module__",
     "elastic": "__module__",
     "embeddings": "__module__",
     "exa": "__module__",
     "FAISS": "__module__",
-    "firecrawl": "__module__",
+    "files_ingestion": "__module__",
     "git": "__module__",
     "glean": "__module__",
     "google": "__module__",
@@ -156,7 +151,6 @@ _dynamic_imports = {
     "helpers": "__module__",
     "homeassistant": "__module__",
     "huggingface": "__module__",
-    "ibm": "__module__",
     "icosacomputing": "__module__",
     "input_output": "__module__",
     "jigsawstack": "__module__",
@@ -220,7 +214,14 @@ _discovered_modules = set()
 
 
 def _discover_components_from_module(module_name):
-    """Discover individual components from a specific module on-demand."""
+    """Discover individual components from a specific module on-demand.
+
+    Importing a component module executes third-party integration code, which is allowed to fail in
+    ways that have nothing to do with this package (a missing optional dependency, an import-time
+    write to a read-only ``$HOME``, a network probe). Discovery is best-effort by design, so any
+    failure here only removes that module's components from the lookup table -- it must never abort
+    the import that triggered the scan.
+    """
     if module_name in _discovered_modules or module_name == "Notion":
         return
 
@@ -238,9 +239,13 @@ def _discover_components_from_module(module_name):
 
         _discovered_modules.add(module_name)
 
-    except (ImportError, AttributeError):
+    except Exception as exc:  # noqa: BLE001 - see docstring: discovery must not break the caller
         # If import fails, mark as discovered to avoid retrying
         _discovered_modules.add(module_name)
+        # Imported lazily so the failure path is the only thing that pulls in the logger.
+        from lfx.log.logger import logger
+
+        logger.debug(f"Skipping component discovery for '{module_name}': {exc!r}")
 
 
 # Static base __all__ with module names
@@ -253,7 +258,6 @@ __all__ = [
     "amazon",
     "anthropic",
     "apify",
-    "arxiv",
     "assemblyai",
     "azure",
     "baidu",
@@ -264,6 +268,7 @@ __all__ = [
     "cleanlab",
     "clickhouse",
     "cloudflare",
+    "codeagents",
     "cohere",
     "composio",
     "confluence",
@@ -275,13 +280,11 @@ __all__ = [
     "datastax",
     "deactivated",
     "deepseek",
-    "docling",
     "documentloaders",
-    "duckduckgo",
     "elastic",
     "embeddings",
     "exa",
-    "firecrawl",
+    "files_ingestion",
     "git",
     "glean",
     "google",
@@ -289,7 +292,6 @@ __all__ = [
     "helpers",
     "homeassistant",
     "huggingface",
-    "ibm",
     "icosacomputing",
     "input_output",
     "jigsawstack",

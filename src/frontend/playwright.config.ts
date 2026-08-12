@@ -29,7 +29,12 @@ export default defineConfig({
   // reporter: [
   //   ["html", { open: "never", outputFolder: "playwright-report/test-results" }],
   // ],
-  reporter: process.env.CI ? "blob" : "html",
+  reporter: process.env.CI
+    ? "blob"
+    : [
+        ["list"], // console output in terminal
+        ["html", { outputFolder: "playwright-report", open: "never" }], // generate HTML, don't open
+      ],
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     /* Base URL to use in actions like `await page.goto('/')`. */
@@ -38,6 +43,9 @@ export default defineConfig({
     actionTimeout: 20000,
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: "on-first-retry",
+    contextOptions: {
+      javaScriptEnabled: true,
+    },
   },
 
   globalTeardown: require.resolve("./tests/globalTeardown.ts"),
@@ -110,9 +118,14 @@ export default defineConfig({
       env: {
         LANGFLOW_DATABASE_URL: "sqlite:///./temp",
         LANGFLOW_AUTO_LOGIN: "true",
+        LANGFLOW_SUPERUSER: "langflow",
+        LANGFLOW_SUPERUSER_PASSWORD: "test-superuser-password", // pragma: allowlist secret
         LANGFLOW_DEACTIVATE_TRACING: "true",
         LANGFLOW_LOG_LEVEL: "ERROR",
         DO_NOT_TRACK: "true",
+        // Serve the A2A discovery + JSON-RPC endpoints so the Agent tab tests
+        // can publish and exercise a live agent.
+        LANGFLOW_A2A_ENABLED: "true",
       },
       stdout: "ignore",
 

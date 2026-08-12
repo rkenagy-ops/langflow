@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: pre-existing legacy flow-store types predate this rule; the HITL change only added typed fields
 import type {
   Connection,
   Node,
@@ -8,7 +9,7 @@ import type {
 } from "@xyflow/react";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
 import type { BuildStatus, EventDeliveryType } from "../../../constants/enums";
-import type { VertexBuildTypeAPI } from "../../api";
+import type { LogsLogType, VertexBuildTypeAPI } from "../../api";
 import type { ChatInputType, ChatOutputType } from "../../chat";
 import type { FlowState } from "../../tabs";
 
@@ -57,6 +58,7 @@ export type ComponentsToUpdateType = {
   icon?: string;
   display_name: string;
   outdated: boolean;
+  blocked: boolean;
   breakingChange: boolean;
   userEdited: boolean;
 };
@@ -105,6 +107,11 @@ export type FlowStoreType = {
   hasIO: boolean;
   setFlowPool: (flowPool: FlowPoolType) => void;
   addDataToFlowPool: (data: VertexBuildTypeAPI, nodeId: string) => void;
+  appendLogToFlowPool: (
+    nodeId: string,
+    outputName: string,
+    log: LogsLogType,
+  ) => void;
   CleanFlowPool: () => void;
   isBuilding: boolean;
   buildStartTime: number | null;
@@ -112,7 +119,9 @@ export type FlowStoreType = {
   buildingFlowId: string | null;
   buildingSessionId: string | null;
   isPending: boolean;
+  awaitingInput: boolean;
   setIsBuilding: (isBuilding: boolean) => void;
+  setAwaitingInput: (awaitingInput: boolean) => void;
   setBuildStartTime: (time: number) => void;
   setBuildDuration: (duration: number) => void;
   setBuildingSession: (flowId: string | null, sessionId: string | null) => void;
