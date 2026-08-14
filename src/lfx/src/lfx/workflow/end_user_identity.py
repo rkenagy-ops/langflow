@@ -39,7 +39,7 @@ author's responsibility.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -91,11 +91,14 @@ class ScopedSession:
 
     ``session_id`` is the effective key the run should execute and persist under.
     ``persist`` is False for anonymous requests, which run ephemerally and must
-    not write per-user memory.
+    not write per-user memory. ``end_user_id`` is the raw end-user id the run should
+    stamp onto ``graph.end_user_id`` (``None`` for an anonymous request), carried here
+    so every serving entry point — v1 and v2 — reads it from the one shared helper.
     """
 
     session_id: str
     persist: bool
+    end_user_id: str | None = None
 
 
 class EndUserIdentityRequiredError(Exception):
@@ -105,6 +108,23 @@ class EndUserIdentityRequiredError(Exception):
     feature is on (a header name is configured) and identity is required, so it
     never fires in the default fully-anonymous configuration.
     """
+
+
+# Stable error code every serving entry point returns for a required-but-absent identity.
+END_USER_IDENTITY_REQUIRED_CODE = "END_USER_IDENTITY_REQUIRED"
+
+
+def end_user_required_detail(exc: EndUserIdentityRequiredError) -> dict[str, str]:
+    """Transport-neutral error body for a required-but-absent identity (mapped to HTTP 401).
+
+    Shared by every serving entry point (v2 router, v1 ``/run``, webhook, ...) so the
+    ``code``/shape a client sees is identical no matter which door rejected the request.
+    """
+    return {
+        "error": "End-user identity required",
+        "code": END_USER_IDENTITY_REQUIRED_CODE,
+        "message": str(exc),
+    }
 
 
 def resolve_end_user_identity(
@@ -163,6 +183,39 @@ def resolve_end_user_identity(
     return EndUserIdentity(id=value)
 
 
+def resolve_serving_end_user_id(*, http_request: Any) -> str | None:
+    """The raw trusted end-user id for a serving request, or ``None`` when off / anonymous.
+
+    Mirrors :func:`resolve_serving_scope`'s identity resolution but returns just the raw
+    end-user id (no session merge) — for callers that need the owner key to stamp / check a
+    job (its ``job_metadata['end_user_id']``), not a scoped session. Returns ``None`` when the
+    feature is off (no header configured), the header is untrusted, or the request is
+    anonymous, so callers fall back to the executing (service-account) user and preserve
+    pre-feature behavior.
+
+    This is a *pure identifier* resolver, never a gate: it forces ``require_identity`` off so
+    a status/stop/resume call can never raise here (the required-identity gate is a run-entry
+    concern, already enforced by :func:`resolve_serving_scope` at the run door). ``http_request``
+    only needs a case-insensitive ``headers.get(name)`` (duck-typed so lfx need not import the
+    web framework).
+    """
+    from lfx.services.deps import get_settings_service
+
+    settings_service = get_settings_service()
+    settings = settings_service.settings if settings_service is not None else None
+    header_name = settings.serving_end_user_header if settings is not None else None
+    if not header_name:
+        return None
+
+    identity = resolve_end_user_identity(
+        header_name=header_name,
+        trust_proxy_headers=bool(settings.serving_trust_proxy_headers),
+        require_identity=False,
+        get_header=http_request.headers.get,
+    )
+    return identity.id
+
+
 def scope_session_for_identity(
     identity: EndUserIdentity,
     *,
@@ -196,11 +249,56 @@ def scope_session_for_identity(
         run may persist per-user memory.
     """
     if identity.is_anonymous:
-        return ScopedSession(session_id=f"{ANONYMOUS_SESSION_PREFIX}{uuid4()}", persist=False)
+        return ScopedSession(session_id=f"{ANONYMOUS_SESSION_PREFIX}{uuid4()}", persist=False, end_user_id=None)
     prefix = f"{identity.id}{SCOPE_SEPARATOR}"
     base = requested_session_id or default_session_id
     # A key echoed from a previous response already carries this user's own prefix;
     # strip it once so the merge is idempotent. Another user's prefix never matches
     # (the gateway authenticated *this* id), so cross-user keys cannot be unwrapped.
     base = base.removeprefix(prefix)
-    return ScopedSession(session_id=f"{prefix}{base}", persist=True)
+    return ScopedSession(session_id=f"{prefix}{base}", persist=True, end_user_id=identity.id)
+
+
+def resolve_serving_scope(
+    *,
+    http_request: Any,
+    requested_session_id: str | None,
+    default_session_id: str,
+) -> ScopedSession | None:
+    """Resolve the serving-plane session scope for one request, or ``None`` when off.
+
+    Single source of the session-scoping decision for every serving entry point (the v2
+    workflow router, v1 ``/run``, webhook, ...). Reads lfx serving settings, resolves the
+    trusted end-user identity, and returns the :class:`ScopedSession` (effective
+    ``session_id`` + ``persist``). ``None`` means the feature is off (no header
+    configured), so the caller must leave the session and persistence untouched —
+    byte-for-byte the pre-feature behavior, which is the default configuration.
+
+    ``http_request`` only needs a case-insensitive ``headers.get(name)`` (e.g. a FastAPI
+    ``Request``); it is duck-typed so lfx need not import the web framework. Callers map
+    the raised error to their transport (HTTP 401).
+
+    Raises:
+        EndUserIdentityRequiredError: identity is required but absent (feature on).
+    """
+    # Imported lazily so this module stays import-light and free of a hard service-layer
+    # dependency; the pure resolve/scope helpers above remain independently testable.
+    from lfx.services.deps import get_settings_service
+
+    settings_service = get_settings_service()
+    settings = settings_service.settings if settings_service is not None else None
+    header_name = settings.serving_end_user_header if settings is not None else None
+    if not header_name:
+        return None
+
+    identity = resolve_end_user_identity(
+        header_name=header_name,
+        trust_proxy_headers=bool(settings.serving_trust_proxy_headers),
+        require_identity=bool(settings.serving_end_user_required),
+        get_header=http_request.headers.get,
+    )
+    return scope_session_for_identity(
+        identity,
+        requested_session_id=requested_session_id,
+        default_session_id=default_session_id,
+    )
