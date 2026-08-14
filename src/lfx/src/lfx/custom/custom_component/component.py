@@ -205,7 +205,6 @@ class Component(CustomComponent):
                 inputs[key] = value
 
         self._parameters = inputs or {}
-        self.set_attributes(self._parameters)
 
         # Store original inputs and config for reference
         self.__inputs = inputs
@@ -228,6 +227,7 @@ class Component(CustomComponent):
         self.reset_all_output_values()
         if self.inputs is not None:
             self.map_inputs(self.inputs)
+            self.set_attributes(self._parameters)
         self.map_outputs()
 
         # Final setup
@@ -1220,8 +1220,22 @@ class Component(CustomComponent):
                 continue
             input_ = self._inputs[key]
             # BaseInputMixin has a `validate_assignment=True`
+            original_value = input_.value
 
-            input_.value = value
+            # Some components expose a structured UI input while retaining a
+            # backwards-compatible scalar or mapping constructor API.
+            if getattr(input_, "field_type", None) == "table" and not isinstance(value, list):
+                continue
+
+            try:
+                input_.value = value
+            except ValidationError:
+                # Component constructors historically accepted provider-specific values
+                # that are normalized later by the component (for example, Ollama's
+                # legacy string format values). Keep the raw constructor attribute while
+                # leaving the typed input at its declared default.
+                object.__setattr__(input_, "value", original_value)
+                continue
             params[input_.name] = input_.value
 
     def set_attributes(self, params: dict) -> None:
