@@ -96,6 +96,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "mem0": ["mem0ai>=2.0.2,<3.0.0"],
     "needle": ["needle-python>=0.4.0", _LC_COMMUNITY],
     "scrapegraph": ["scrapegraph-py>=1.12.0"],
+    "mrscraper": ["mrscraper-sdk>=0.1.2,<1.0.0"],
     "serpapi": ["google-search-results>=2.4.1,<3.0.0", _LC_COMMUNITY],
     "unstructured": ["langchain-unstructured~=1.0.0"],
     "youtube": ["pytube==15.0.0", "youtube-transcript-api>=1.0.0,<2.0.0", "google-api-python-client~=2.161"],

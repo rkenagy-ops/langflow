@@ -4910,6 +4910,166 @@
       "legacy_slot": "ext:valkey:ValkeyIndexChatMemory@official-pre-a",
       "target": "ext:valkey:ValkeyIndexChatMemory@official",
       "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperAiScraper",
+      "target": "ext:mrscraper:MrscraperAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_ai_scraper.MrscraperAiScraper",
+      "target": "ext:mrscraper:MrscraperAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperAiScraper",
+      "target": "ext:mrscraper:MrscraperAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperAiScraper@official-pre-a",
+      "target": "ext:mrscraper:MrscraperAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperBatchScrape",
+      "target": "ext:mrscraper:MrscraperBatchScrape@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_batch_scrape.MrscraperBatchScrape",
+      "target": "ext:mrscraper:MrscraperBatchScrape@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperBatchScrape",
+      "target": "ext:mrscraper:MrscraperBatchScrape@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperBatchScrape@official-pre-a",
+      "target": "ext:mrscraper:MrscraperBatchScrape@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperCrawlWebsite",
+      "target": "ext:mrscraper:MrscraperCrawlWebsite@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_crawl_website.MrscraperCrawlWebsite",
+      "target": "ext:mrscraper:MrscraperCrawlWebsite@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperCrawlWebsite",
+      "target": "ext:mrscraper:MrscraperCrawlWebsite@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperCrawlWebsite@official-pre-a",
+      "target": "ext:mrscraper:MrscraperCrawlWebsite@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperFetchHtml",
+      "target": "ext:mrscraper:MrscraperFetchHtml@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_fetch_html.MrscraperFetchHtml",
+      "target": "ext:mrscraper:MrscraperFetchHtml@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperFetchHtml",
+      "target": "ext:mrscraper:MrscraperFetchHtml@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperFetchHtml@official-pre-a",
+      "target": "ext:mrscraper:MrscraperFetchHtml@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperGetResult",
+      "target": "ext:mrscraper:MrscraperGetResult@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_get_result.MrscraperGetResult",
+      "target": "ext:mrscraper:MrscraperGetResult@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperGetResult",
+      "target": "ext:mrscraper:MrscraperGetResult@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperGetResult@official-pre-a",
+      "target": "ext:mrscraper:MrscraperGetResult@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperGetResults",
+      "target": "ext:mrscraper:MrscraperGetResults@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_get_results.MrscraperGetResults",
+      "target": "ext:mrscraper:MrscraperGetResults@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperGetResults",
+      "target": "ext:mrscraper:MrscraperGetResults@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperGetResults@official-pre-a",
+      "target": "ext:mrscraper:MrscraperGetResults@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperRunAiScraper",
+      "target": "ext:mrscraper:MrscraperRunAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_run_ai_scraper.MrscraperRunAiScraper",
+      "target": "ext:mrscraper:MrscraperRunAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperRunAiScraper",
+      "target": "ext:mrscraper:MrscraperRunAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperRunAiScraper@official-pre-a",
+      "target": "ext:mrscraper:MrscraperRunAiScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "bare_class_name": "MrscraperRunManualScraper",
+      "target": "ext:mrscraper:MrscraperRunManualScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.mrscraper_run_manual_scraper.MrscraperRunManualScraper",
+      "target": "ext:mrscraper:MrscraperRunManualScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "import_path": "lfx.components.mrscraper.MrscraperRunManualScraper",
+      "target": "ext:mrscraper:MrscraperRunManualScraper@official",
+      "added_in": "1.11.0"
+    },
+    {
+      "legacy_slot": "ext:mrscraper:MrscraperRunManualScraper@official-pre-a",
+      "target": "ext:mrscraper:MrscraperRunManualScraper@official",
+      "added_in": "1.11.0"
     }
   ],
   "ambiguous_bare_names": [
